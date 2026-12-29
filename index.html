@@ -838,7 +838,7 @@ function vTools(){return `<div class="cols">
 
 /* ---------- رندر و رویدادها ---------- */
 const VIEWS={home:vHome,library:vLibrary,plan:vPlan,progress:vProgress,tools:vTools,workout:vWorkout};
-function render(){$('#view').classList.remove('enter');if(!S.days.includes(day))day=S.days[0];document.documentElement.dataset.theme=S.settings.theme;$('#theme').innerHTML=icon(S.settings.theme==='dark'?'sun':'moon');$('#view').innerHTML=VIEWS[tab]();$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===(tab==='workout'?'home':['supps','nutrition','photos'].includes(tab)?'tools':tab)))}
+function render(){$('#view').classList.remove('enter');if(!S.days.includes(day))day=S.days[0];document.documentElement.dataset.theme=S.settings.theme;$('#theme').innerHTML=icon(S.settings.theme==='dark'?'sun':'moon');$('#view').innerHTML=VIEWS[tab]();$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===(tab==='workout'?'home':['supps','nutrition','photos'].includes(tab)?'coach':tab)))}
 function go(t){tab=t;render();const v=$('#view');v.classList.remove('enter');void v.offsetWidth;v.classList.add('enter');scrollTo(0,0)}
 function download(name,text,type){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([text],{type}));a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 const ACT={
@@ -948,7 +948,7 @@ const bmiLabel=v=>v<18.5?'کم‌وزن':v<25?'طبیعی':v<30?'اضافه‌و
 const bmiBar=()=>{const v=bmi();if(!v)return '';const pos=Math.min(100,Math.max(0,(v-15)/25*100));return `<div class="bmi"><div class="row"><span class="grow">شاخص توده بدنی (BMI)</span><b>${fa(v)} — ${bmiLabel(v)}</b></div><div class="bmibar"><i style="right:${pos}%"></i></div><p class="sm muted">BMI عضله و چربی را از هم جدا نمی‌کند.${minor()?' زیر ۱۸ سال باید با نمودار رشد و توسط پزشک تفسیر شود.':''}</p></div>`};
 function bodyFat(){const p=P();if(p.fat)return{v:p.fat,src:'وارد شده'};const L=Math.log10;let v=0;if(p.sex==='m'&&p.waist>p.neck&&p.neck&&p.height)v=495/(1.0324-.19077*L(p.waist-p.neck)+.15456*L(p.height))-450;else if(p.sex==='f'&&p.neck&&p.hip&&p.waist+p.hip>p.neck&&p.height)v=495/(1.29579-.35004*L(p.waist+p.hip-p.neck)+.221*L(p.height))-450;return v>3&&v<65?{v,src:'تخمین از دور کمر و گردن'}:null}
 const complete=()=>P().sex&&P().age&&P().height&&weightNow();
-const back=`<button class="btn sm" data-a="go" data-t="tools">→ ابزارها</button>`;
+const back=`<button class="btn sm" data-a="go" data-t="coach">→ مربی من</button>`;
 const needProfile=()=>`<div class="card stack"><p>برای محاسبه‌ی دقیق، جنسیت، سن، قد و وزن را وارد کن.</p><button class="btn pri" data-a="go" data-t="profile">تکمیل مشخصات</button></div>`;
 
 /* ---------- پروفایل ---------- */
@@ -1087,9 +1087,7 @@ function buildReport(){
  <p class="r-note">قبل از تمرین ۵ تا ۱۰ دقیقه گرم کن • فرم درست مهم‌تر از وزنه است • درد تیز یعنی توقف.</p>`}
 
 /* ---------- ابزارها، رویدادها ---------- */
-const HUB=[['profile','👤','مشخصات من','نام، سن، قد، وزن و سایز'],['supps','💊','مکمل‌ها','مصرف من و راهنما'],['nutrition','🥗','برنامه غذایی','BMI، کالری و تست بدن'],['photos','📸','عکس و ارزیابی','برنامه بر اساس عضلات']];
-const hub=()=>`<div class="hub">${HUB.map(([t,i,n,d],k)=>`<button data-a="go" data-t="${t}" class="h${k}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div>`;
-Object.assign(VIEWS,{profile:vProfile,supps:vSupps,nutrition:vNutrition,photos:vPhotos,tools:()=>`<div class="stack">${hub()}${vTools()}</div>`});
+Object.assign(VIEWS,{profile:vProfile,supps:vSupps,nutrition:vNutrition,photos:vPhotos,tools:vTools});
 Object.assign(ACT,{
  link:d=>{const p=S.plan[day],i=+d.i;if(!p[i].link){const g=groupsOf(p),a=g.find(x=>x.includes(i)),b=g.find(x=>x.includes(i+1));if(a.length+b.length>3)return toast('حداکثر سه حرکت (تریپل‌ست) می‌شود ترکیب کرد.')}p[i].link=!p[i].link;save();render()},
  combo:d=>{const [n,x]=COMBOS[d.i],p=S.plan[day]||(S.plan[day]=[]);if(x.some(v=>p.some(e=>e.name===v)))return toast('یکی از این حرکت‌ها از قبل در این روز هست.');if(p.length)p[p.length-1].link=false;x.forEach((v,k)=>{const e=find(v);p.push({name:v,sets:3,reps:e.reps,rest:90,mode:'normal',link:k<x.length-1})});save();render();toast(`${n} به ${day} اضافه شد`)},
@@ -1216,7 +1214,7 @@ function localAnalysis(){
 /* ---------- صفحه مربی ---------- */
 function vCoach(){const a=S.ai.analysis;
  return `<div class="stack"><div class="card hero"><div class="grow"><h2>✨ مربی هوشمند</h2><p class="sm"><span class="badge mid">آنلاین رایگان + موتور آفلاین</span></p></div></div>
- <div class="hub">${[['aiAnalyze','🔍','تحلیل کامل من','برنامه، سوابق و بدن'],['goPhotos','📸','تحلیل عکس بدن','و ساخت برنامه'],['goFood','🥗','تست بدن و تغذیه','برنامه غذایی هوشمند'],['aiExercises','🆕','حرکات جدید','جست‌وجو و افزودن']].map(([k,i,n,d],x)=>`<button data-a="${k}" class="h${x}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div>
+ <div class="hub">${[['aiAnalyze','🔍','تحلیل کامل من','برنامه، سوابق و بدن'],['aiExercises','🆕','حرکات جدید','جست‌وجو و افزودن']].map(([k,i,n,d],x)=>`<button data-a="${k}" class="h${x}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div>
  <div class="card"><h2>تحلیل خودکار (آفلاین)</h2><div class="list">${localAnalysis().map(([k,t])=>`<div class="item"><span class="badge ${k==='ok'?'ok':'bad'}">${k==='ok'?'✓':'!'}</span><span class="sm grow">${esc(t)}</span></div>`).join('')||'<div class="empty">با ثبت تمرین تحلیل کامل‌تر می‌شود.</div>'}</div></div>
  ${a?`<div class="card"><h2>تحلیل مربی هوشمند <span class="sm muted">${jdate(a.date)}</span></h2><p class="pre">${esc(a.text)}</p></div>`:''}
  <div class="card stack"><h2>از مربی بپرس</h2>${chat.map(m=>`<div class="msg ${m.role}">${esc(m.content)}</div>`).join('')}<textarea id="ask" rows="2" placeholder="مثلاً: زانویم موقع اسکوات اذیت است، چه کنم؟"></textarea><button class="btn pri" data-a="aiChat">ارسال</button></div></div>`}
@@ -1322,7 +1320,7 @@ const profileCard=()=>{const p=P(),f=bodyFat(),chips=[['سن',p.age&&fa(p.age)],
  return `<div class="card stack"><div class="row"><h2 class="grow">${fullName()?esc(fullName()):'مشخصات من'}</h2><button class="btn sm" data-a="go" data-t="profile">ویرایش</button></div><div class="pchips">${chips.map(([k,v])=>`<div><small>${k}</small><b>${v}</b></div>`).join('')}</div><button class="btn pri" data-a="aiUpdate">✨ تحلیل و به‌روزرسانی برنامه من</button></div>`};
 const planSupps=()=>{const l=minor()?[]:S.ai.suppPlan.filter(s=>SUPPS[s.k]);return l.length?`<div class="card stack"><h2>برنامه مکمل (از تحلیل)</h2>${l.map(s=>`<p class="sm"><b>${SUPPS[s.k]}</b><br>${esc(s.how)}</p>`).join('')}${P().flags.length?'<p class="warnbox">قبل از مصرف با پزشک مشورت کن.</p>':''}</div>`:''};
 const home0=VIEWS.home;VIEWS.home=()=>`<img class="hero-logo" src="${logoSrc()}" alt="BODIQ">`+onlineBanner()+profileCard()+stepsCard()+home0();
-wrap('coach',updateCard);wrap('coach',onlineBanner);wrap('supps',planSupps);
+wrap('coach',updateCard);wrap('coach',onlineBanner);wrap('supps',planSupps);wrap('coach',()=>VIEWS.photos()+VIEWS.nutrition()+VIEWS.supps());
 
 /* ========== پیش‌نیازها، راهنما و تفاوت آقا/خانم ========== */
 /* تابع اعلانی تا پیش از بارگذاری این فایل هم در دسترس باشند */
@@ -1359,12 +1357,31 @@ const fatLevel=()=>{const f=bodyFat();if(!f||minor())return '';const [a,b,c]=fem
 /* ---------- پیش‌نیازها ---------- */
 const LOCKS={
  profile:{ok:()=>!!complete(),t:'profile',msg:'اول مشخصاتت را کامل کن: جنسیت، سن، قد و وزن.',btn:'تکمیل مشخصات'},
- plan:{ok:()=>hasPlan(),t:'plan',msg:'اول برنامه تمرینی بساز (قالب آماده یا انتخاب حرکت).',btn:'ساخت برنامه'}};
-const NEEDS={plan:['profile'],progress:['profile','plan'],coach:['profile'],nutrition:['profile'],supps:['profile'],photos:['profile'],workout:['profile','plan']};
-const missing=v=>(v==='progress'&&S.logs.length?['profile']:NEEDS[v]||[]).map(k=>LOCKS[k]).find(l=>!l.ok());
+ plan:{ok:()=>hasPlan(),t:'plan',msg:'اول برنامه تمرینی بساز (قالب آماده یا انتخاب حرکت).',btn:'ساخت برنامه'},
+ corrective:{ok:()=>!!S.issues?.reviewed,t:'posture',msg:'اول بخش حرکات اصلاحی را تکمیل کن و وضعیت جسمانی‌ات را ثبت کن.',btn:'تکمیل حرکات اصلاحی'}};
+const NEEDS={plan:['profile','corrective'],progress:['profile','plan','corrective'],coach:['profile'],nutrition:['profile'],supps:['profile'],photos:['profile'],library:['profile','corrective'],homew:['profile','corrective'],workout:['profile','plan','corrective']};
+const missing=v=>(v==='progress'&&S.logs.length?['profile','corrective']:NEEDS[v]||[]).map(k=>LOCKS[k]).find(l=>!l.ok());
 const lockView=l=>`<div class="stack"><div class="card stack lock"><div class="lock-ic">🔒</div><h2>این بخش هنوز قفل است</h2><p>${l.msg}</p><button class="btn pri" data-a="go" data-t="${l.t}">${l.btn}</button></div></div>`;
 function gate(views,fn){const l=missing(views);if(l){toast(l.msg);closeModalRaw();go(l.t);return}fn()}
 for(const [act,view] of [['templates','plan'],['useTpl','plan'],['add','plan'],['combo','plan'],['start','workout'],['print','workout'],['aiUpdate','coach'],['aiReport','coach'],['aiPhoto','coach']]){const f=ACT[act];if(f)ACT[act]=(d,...r)=>gate(view,()=>f(d,...r))}
+
+function hasPhysicalIssues(){const i=cleanIssues(S.issues);return !!(i.areas.length||i.cond.length||i.text.trim()||(S.posture?.findings||[]).length||medHas())}
+let pendingTrainingPlan=null;
+function requestTrainingPlan(fn){
+ if(!complete()){toast('اول مشخصات خود را کامل کن.');go('profile');return}
+ if(!S.issues?.reviewed){toast('اول بخش حرکات اصلاحی را تکمیل کن.');go('posture');return}
+ pendingTrainingPlan=fn;const risk=hasPhysicalIssues();
+ modal(`<div class="stack">${risk?`<p class="warnbox">مشکل جسمانی ثبت کرده‌ای. توصیه می‌شود ابتدا حرکات اصلاحی را انجام بدهی و با پزشک یا فیزیوتراپ برای رفع مشکل مشورت کنی؛ سپس برنامه بدنسازی بگیری.</p>`:''}<p>پیشنهاد می‌کنیم پیش از دریافت برنامه، بخش «مربی» را هم تکمیل کنی تا تحلیل عکس، سوابق و اطلاعاتت در نظر گرفته شود.</p><div class="row">${risk?`<button class="btn grow" data-a="planCorrective">ابتدا حرکات اصلاحی</button>`:`<button class="btn grow" data-a="planCoach">تکمیل بخش مربی</button>`}<button class="btn pri grow" data-a="planProceed">${risk?'ادامه با مسئولیت خودم':'ادامه و دریافت برنامه'}</button></div>${risk?`<button class="btn" data-a="planCoach">رفتن به بخش مربی</button>`:''}</div>`)
+}
+const genPlanBeforeRisk=ACT.genPlan;ACT.genPlan=()=>requestTrainingPlan(()=>genPlanBeforeRisk());
+const aiPlanBeforeRisk=ACT.aiPlan;ACT.aiPlan=()=>requestTrainingPlan(()=>aiPlanBeforeRisk());
+Object.assign(ACT,{
+ issuesComplete:()=>{S.issues=cleanIssues({...cleanIssues(S.issues),reviewed:true});save();render();toast('بخش حرکات اصلاحی تکمیل شد.')},
+ issuesReopen:()=>{S.issues=cleanIssues({...cleanIssues(S.issues),reviewed:false});save();render()},
+ planCorrective:()=>{pendingTrainingPlan=null;closeModal();go('posture')},
+ planCoach:()=>{pendingTrainingPlan=null;closeModal();go('coach')},
+ planProceed:()=>{const fn=pendingTrainingPlan;pendingTrainingPlan=null;closeModal();if(fn)fn()}
+});
 
 /* ---------- راهنماها ---------- */
 const GUIDES={
@@ -1380,7 +1397,7 @@ const GUIDES={
 const seenKey='gymGuides';let closedGuides=[];try{closedGuides=JSON.parse(localStorage.getItem(seenKey))||[]}catch(e){}
 document.addEventListener('toggle',e=>{const k=e.target.dataset?.guide;if(!k)return;closedGuides=closedGuides.filter(x=>x!==k);if(!e.target.open)closedGuides.push(k);try{localStorage.setItem(seenKey,JSON.stringify(closedGuides))}catch(x){}},true);
 const guideCard=v=>GUIDES[v]?`<details class="card guide" data-guide="${v}" ${closedGuides.includes(v)?'':'open'}><summary>💡 راهنمای این بخش</summary><ol>${GUIDES[v].map(x=>`<li>${x}</li>`).join('')}</ol></details>`:'';
-const stepsCard=()=>{const steps=[['مشخصات فردی',!!complete(),'profile'],['ساخت برنامه تمرینی',hasPlan(),'plan'],['ثبت ساعت تمرین',Object.keys(S.times).length>0,'plan'],['ثبت اولین تمرین',S.logs.length>0,'home']],next=steps.findIndex(s=>!s[1]);
+const stepsCard=()=>{const steps=[['تکمیل مشخصات',!!complete(),'profile'],['تکمیل بخش حرکات اصلاحی',!!S.issues?.reviewed,'posture'],['ساخت برنامه تمرینی',hasPlan(),'plan'],['ثبت ساعت تمرین',Object.keys(S.times).length>0,'plan'],['ثبت اولین تمرین',S.logs.length>0,'home']],next=steps.findIndex(s=>!s[1]);
  return next<0?'':`<div class="card stack"><h2>مسیر شروع</h2>${steps.map(([n,done,t],i)=>`<div class="item ${done?'done':''}"><span class="badge ${done?'ok':i===next?'mid':'dim'}">${done?'✓':fa(i+1)}</span><span class="grow">${n}</span>${i===next&&t!=='home'?`<button class="btn sm pri" data-a="go" data-t="${t}">برو</button>`:''}</div>`).join('')}</div>`};
 for(const k of Object.keys(VIEWS)){const v=VIEWS[k];VIEWS[k]=()=>{const l=missing(k);if(l)return lockView(l);if(k==='home')return v();
  const next=k==='profile'&&complete()&&!hasPlan()?'<button class="btn pri next" data-a="go" data-t="plan">مرحله بعد: ساخت برنامه ←</button>':'';return guideCard(k)+v()+next}}
@@ -2285,7 +2302,7 @@ const T=(fa_,en)=>LANG==='en'?en:fa_;
 
 /* ---------- مشکلات جسمانی ---------- */
 function AREAS(){return{neck:['گردن','Neck'],shoulder:['شانه','Shoulder'],elbow:['آرنج','Elbow'],wrist:['مچ دست','Wrist'],upperback:['بالای کمر','Upper back'],lowerback:['کمر','Lower back'],disc:['دیسک کمر یا گردن','Disc problem'],hip:['لگن','Hip'],knee:['زانو','Knee'],ankle:['مچ پا','Ankle'],hernia:['فتق','Hernia']}}
-function cleanIssues(v){v=v&&typeof v==='object'?v:{};return{areas:list(v.areas).filter(k=>Object.hasOwn(AREAS(),k)),text:String(v.text||'').replace(/[<>"`]/g,'').slice(0,600),cond:list(v.cond).filter(k=>Object.hasOwn(CONDS(),k))}}
+function cleanIssues(v){v=v&&typeof v==='object'?v:{};return{areas:list(v.areas).filter(k=>Object.hasOwn(AREAS(),k)),text:String(v.text||'').replace(/[<>"`]/g,'').slice(0,600),cond:list(v.cond).filter(k=>Object.hasOwn(CONDS(),k)),reviewed:!!v.reviewed}}
 /* تشخیص: [فارسی، English، آیکن، ناحیه‌ها، راهنما، guide] */
 function CONDS(){return{
 cdisc:['دیسک گردن','Neck disc','🧣',['disc','neck'],'پرس پشت گردن و فشار مستقیم روی سر ممنوع؛ درد تیرکشنده به دست یعنی توقف و مراجعه.','No behind-neck work; pain shooting into the arm means stop and see a doctor.'],
@@ -2312,7 +2329,7 @@ function safeName(name,taken=[]){if(!riskOf(name).length)return name;const e=fin
 function safeDay(p){const taken=p.map(x=>x.name);return p.map(x=>{const n=safeName(x.name,taken);if(n&&n!==x.name)taken.push(n);return n?{...x,name:n}:null}).filter(Boolean)}
 function safePlan(){S.days.forEach(d=>{S.plan[d]=safeDay(S.plan[d]||[]);fixLinks(S.plan[d])});save()}
 const issuesInfo=()=>({diagnoses:cleanIssues(S.issues).cond.map(k=>CONDS()[k][0]),areas:myAreas().map(a=>AREAS()[a][0]),note:cleanIssues(S.issues).text,posture:(S.posture?.findings||[]).map(f=>({problem:POST()[f.key]?.fa,severity:f.severity}))});
-document.addEventListener('change',e=>{if(e.target.id==='issueText'){S.issues={...cleanIssues(S.issues),text:e.target.value};S.issues=cleanIssues(S.issues);save();setTimeout(reView)}});
+document.addEventListener('change',e=>{if(e.target.id==='issueText'){S.issues={...cleanIssues(S.issues),text:e.target.value,reviewed:false};S.issues=cleanIssues(S.issues);save();setTimeout(reView)}});
 
 /* ---------- حرکات اصلاحی ---------- */
 /* شناسه: [نام، English، انیمیشن، ست، تکرار، ناحیه، گروه عضله، عضلات دقیق، muscles، روش، how، اشتباه رایج، mistake، احتیاط] */
@@ -2369,7 +2386,7 @@ function cleanPosture(p){if(!p||typeof p!=='object'||!Array.isArray(p.findings))
   findings:p.findings.filter(f=>f&&Object.hasOwn(POSTL(),f.key)&&!seen.has(f.key)&&seen.add(f.key)).map(f=>({key:f.key,severity:Math.min(3,Math.max(1,Math.round(num(f.severity))||1)),note:String(f.note||'').replace(/[<>"`]/g,'').slice(0,300)})),
   photoIds:list(p.photoIds).map(x=>String(x).replace(/[^\w-]/g,'')).slice(0,16),cleared:!!p.cleared,done:list(p.done).filter(d=>/^\d{4}-\d\d-\d\d$/.test(d)).slice(-200)}}
 const referLock=()=>!!(S.medical?.result?.refer&&!S.medical.result.cleared);
-const blocked=()=>referLock()||(!!S.posture&&!S.posture.cleared&&S.posture.findings.some(f=>f.severity>=2));
+const blocked=()=>!S.issues?.reviewed||referLock()||(!!S.posture&&!S.posture.cleared&&S.posture.findings.some(f=>f.severity>=2));
 const SEV=s=>T(['','خفیف','متوسط','شدید'][s],['','mild','moderate','severe'][s]);
 function cleanCorr(v){v=v&&typeof v==='object'?v:{};const C=CORR(),ok=k=>Object.hasOwn(C,k),mine={};for(const [k,x] of Object.entries(v.mine||{}))if(ok(k))mine[k]={sets:Math.min(10,Math.round(num(x?.sets))||C[k][3]),reps:String(x?.reps||C[k][4]).replace(/[<>"`]/g,'').slice(0,20)};return{mine,fav:list(v.fav).filter(ok)}}
 function REG(){return{'':['همه','All'],neck:['گردن','Neck'],shoulder:['شانه','Shoulder'],upperback:['پشت','Upper back'],core:['کمر و شکم','Core'],hip:['لگن','Hip'],knee:['زانو','Knee'],foot:['مچ و کف پا','Ankle & foot'],fav:['★ محبوب‌ها','★ Favorites']}}
@@ -2407,7 +2424,7 @@ function corrProgram(){const ids=program(),done=S.posture?.done||[];
 function corrCheck(){const p=S.posture;
  const unlock=referLock()&&role==='admin'?`<button class="btn danger" data-a="postureClear">${T('باز کردن قفل توسط مدیر (با تأیید پزشک)','Admin unlock (doctor approved)')}</button>`:'';
  const up=['front','back','left','right'].map(v=>{const last=S.photos.filter(x=>x.view===v).at(-1),fresh_=last&&!(p?.photoIds||[]).includes(last.id);return `<label class="btn sm ${fresh_?'pri':''}">${fresh_?'✓ ':'📷 '}${VIEWN[v]}<input type="file" data-up="${v}" accept="image/*" hidden></label>`}).join('');
- return `${medCard()}${unlock}<div class="card stack"><h2>${T('بررسی وضعیت بدن','Posture check')}</h2><p class="sm muted">${T('چهار عکس تمام‌قد (روبرو، پشت، نیمرخ چپ و راست) در حالت ایستادن طبیعی، با لباس چسبان و دوربین هم‌سطح کمر بگیر. Claude وضعیت اسکلتی و ارگونومی را بررسی و حرکت اصلاحی تجویز می‌کند. فقط ۱۸ سال به بالا.','Take four full-body photos (front, back, left and right) standing naturally, in fitted clothes, camera at waist height. Claude checks your posture and prescribes corrective exercises. Ages 18+ only.')}</p><p class="warnbox">${T('این غربالگری از روی عکس تقریبی است و تشخیص پزشکی نیست. برای درد، بی‌حسی یا انحراف واضح به پزشک یا فیزیوتراپ مراجعه کن.','Photo screening is approximate and not a medical diagnosis. See a doctor or physiotherapist for pain, numbness or a visible deformity.')}</p><div class="row">${up}</div><button class="btn pri" data-a="aiPosture">${p?T('✨ بررسی مجدد با عکس‌های جدید','✨ Re-check with new photos'):T('✨ تحلیل وضعیت بدن','✨ Analyse my posture')}</button></div>
+ return `${physicalIssueCard()}${medCard()}${unlock}<div class="card stack"><h2>${T('بررسی وضعیت بدن','Posture check')}</h2><p class="sm muted">${T('چهار عکس تمام‌قد (روبرو، پشت، نیمرخ چپ و راست) در حالت ایستادن طبیعی، با لباس چسبان و دوربین هم‌سطح کمر بگیر. Claude وضعیت اسکلتی و ارگونومی را بررسی و حرکت اصلاحی تجویز می‌کند. فقط ۱۸ سال به بالا.','Take four full-body photos (front, back, left and right) standing naturally, in fitted clothes, camera at waist height. Claude checks your posture and prescribes corrective exercises. Ages 18+ only.')}</p><p class="warnbox">${T('این غربالگری از روی عکس تقریبی است و تشخیص پزشکی نیست. برای درد، بی‌حسی یا انحراف واضح به پزشک یا فیزیوتراپ مراجعه کن.','Photo screening is approximate and not a medical diagnosis. See a doctor or physiotherapist for pain, numbness or a visible deformity.')}</p><div class="row">${up}</div><button class="btn pri" data-a="aiPosture">${p?T('✨ بررسی مجدد با عکس‌های جدید','✨ Re-check with new photos'):T('✨ تحلیل وضعیت بدن','✨ Analyse my posture')}</button></div>
  ${p?`<div class="card stack"><h2>${T('نتیجه بررسی','Result')} <span class="sm muted">${jdate(p.date)}</span></h2>
   ${blocked()?`<p class="warnbox">🔒 ${T('تمرین بدنسازی قفل است. حرکات اصلاحی را انجام بده و بعد با چهار عکس جدید دوباره بررسی کن.','Bodybuilding workouts are locked. Do the corrective exercises, then re-check with four new photos.')}</p>`:`<p class="badge ok">✓ ${T('تمرین بدنسازی مجاز است','Bodybuilding workouts are allowed')}</p>`}
   ${p.findings.length?p.findings.map(f=>`<div class="item"><span class="badge ${f.severity>1?'bad':'mid'}">${SEV(f.severity)}</span><div class="grow"><strong>${T(POST()[f.key].fa,POST()[f.key].en)}</strong><small>${esc(f.note)}</small></div></div>`).join(''):`<p>${T('مشکل قابل‌توجهی دیده نشد.','No notable problem was seen.')}</p>`}
@@ -2454,7 +2471,7 @@ Object.assign(ACT,{
  cFav:d=>{const C=C_();C.fav=C.fav.includes(d.id)?C.fav.filter(x=>x!==d.id):[...C.fav,d.id];save();reView()},
  cAdd:d=>{const C=C_();if(C.mine[d.id])delete C.mine[d.id];else{C.mine[d.id]={...dose(d.id)};toast(T('به برنامه اصلاحی اضافه شد','Added to your program'))}save();if(!$('#modal').hidden)closeModalRaw();reView()},
  aiPosture,animPause:()=>{animPaused=!animPaused},
- areaToggle:d=>{const i=cleanIssues(S.issues);i.areas=i.areas.includes(d.k)?i.areas.filter(x=>x!==d.k):[...i.areas,d.k];S.issues=i;save();const y=scrollY;render();scrollTo(0,y)},
+ areaToggle:d=>{const i=cleanIssues(S.issues);i.areas=i.areas.includes(d.k)?i.areas.filter(x=>x!==d.k):[...i.areas,d.k];i.reviewed=false;S.issues=i;save();const y=scrollY;render();scrollTo(0,y)},
  safeSwap:()=>ask(T('حرکت‌های پرخطر با جایگزین امن‌تر عوض یا حذف شوند؟','Replace or remove risky exercises?'),()=>{safePlan();render();toast(T('برنامه به‌روز شد.','Program updated.'))}),
  corrDone:()=>{if(S.posture&&!S.posture.done.includes(iso()))S.posture.done.push(iso());save();const y=scrollY;render();scrollTo(0,y)},
  postureClear:()=>{if(role!=='admin')return;ask(T('قفل تمرین باز شود؟ فقط با تأیید پزشک یا فیزیوتراپ.','Unlock workouts? Only with a doctor’s approval.'),()=>{if(S.posture)S.posture.cleared=true;if(S.medical?.result)S.medical.result.cleared=true;save();render()})}});
@@ -2773,7 +2790,11 @@ function healthCards(){
  <h3 class="hsub">🚫 ${T('حساسیت و عدم تحمل غذایی','Food allergies & intolerances')}</h3><div class="htiles">${Object.entries(ALLERGY).map(([k,v])=>`<button class="htile ${p.allergy.includes(k)?'on':''}" data-a="pToggle" data-k="allergy" data-v="${k}" aria-pressed="${p.allergy.includes(k)}">${hicon(k)}${T(v,ALLERGY_EN[k][1])}</button>`).join('')}</div><label class="row"><input type="checkbox" data-p="veg" style="width:auto" ${p.veg?'checked':''}> 🌱 ${T('گیاه‌خوار هستم','I am vegetarian')}</label></div>
  <div class="card stack"><h2>🚨 ${T('علائم هشدار پیش از تمرین','Warning signs before training')}</h2><div class="htiles wide">${Object.entries(WARN).map(([k,[f,e]])=>flagBtn(k,f,e)).join('')}</div>${warns.length?`<p class="warnbox bad">${T('پیش از ادامه تمرین حتماً با پزشک مشورت کن. درد سینه، غش یا تنگی نفس شدید اورژانسی است (اورژانس: ۱۱۵).','See a doctor before training further. Chest pain, fainting or severe breathlessness is an emergency (Iran: 115).')}</p>`:''}</div>
  ${mine.length||conds.length||p.allergy.length?`<div class="card stack"><h2>📋 ${T('راهنمای شخصی تو','Your personal guidance')}</h2>${i.cond.map(k=>[k,CONDS()[k]]).map(([k,c])=>tip(k,T(c[0],c[1]),T(c[4],c[5]))).join('')}${mine.map(([k,v])=>tip(k,T(v[0],v[1]),T(v[3],v[4]))).join('')}${p.allergy.length?tip(p.allergy[0],T('حساسیت غذایی','Allergies'),T('در برنامه غذایی نمونه تا حد امکان حذف شده؛ برچسب محصولات و مکمل‌ها را هم بخوان.','Excluded from the sample meal plan where possible; also read food and supplement labels.')):''}<p class="sm muted">${T('راهنمای عمومی است و جای پزشک یا متخصص تغذیه را نمی‌گیرد.','General guidance, not a substitute for a doctor or dietitian.')}</p></div>`:''}`}
-Object.assign(ACT,{condToggle:d=>{const i=cleanIssues(S.issues);i.cond=i.cond.includes(d.k)?i.cond.filter(x=>x!==d.k):[...i.cond,d.k];S.issues=i;save();const y=scrollY;render();scrollTo(0,y)}});
+const healthCardsAll=healthCards;
+healthCards=()=>{const h=healthCardsAll(),i=h.indexOf('<div class="card stack"><h2>🥗');return i>=0?h.slice(i):h};
+function physicalIssueCard(){const h=healthCardsAll(),a=h.indexOf('<div class="card stack hhead">'),b=h.indexOf('<div class="card stack"><h2>🥗');return (a>=0&&b>a?h.slice(a,b):'')+`<div class="card stack"><h2>تکمیل بررسی جسمانی</h2><p class="sm muted">اگر مشکل جسمی، درد، آسیب یا تشخیص پزشکی داری، همین‌جا ثبت کن. اگر مشکلی نداری نیز باید وضعیتت را تأیید کنی تا دسترسی به تمرین‌ها فعال شود.</p>${S.issues?.reviewed?`<p class="badge ok">✓ وضعیت جسمانی ثبت و تکمیل شده است.</p><button class="btn" data-a="issuesReopen">ویرایش و بازبینی وضعیت</button>`:`<button class="btn pri" data-a="issuesComplete">ثبت و تکمیل بخش حرکات اصلاحی</button>`}</div>`}
+
+Object.assign(ACT,{condToggle:d=>{const i=cleanIssues(S.issues);i.cond=i.cond.includes(d.k)?i.cond.filter(x=>x!==d.k):[...i.cond,d.k];i.reviewed=false;S.issues=i;save();const y=scrollY;render();scrollTo(0,y)}});
 /* ========== پنل کاربری (فقط مدیر) ========== */
 /* فهرست حساب‌ها و رمزها با رمز مدیر رمزنگاری و فقط روی دستگاه مدیر ذخیره می‌شود */
 let vault=null,vaultKey=null,editId='',reveal={},pq='';
