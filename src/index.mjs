@@ -1,8 +1,9 @@
+
 const WINDOW_MS = 60 * 1000;
 const MAX_REQUESTS = 8;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 3;
 const localHits = new Map();
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
@@ -54,7 +55,7 @@ async function isRateLimited(request, env) {
       const result = await env.RATE_LIMITER.limit({ key: ip });
       return !result.success;
     } catch {
-      // Keep a local fallback if the optional Cloudflare binding is unavailable.
+      // Local fallback
     }
   }
   return localThrottle(ip);
@@ -94,7 +95,7 @@ async function handleCoach(request, env, url) {
   if (!originAllowed(request, url)) return json({ code: "unauthorized" }, 403);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return json({ code: "method_not_allowed" }, 405, headers);
-  if (!env.OPENROUTER_API_KEY) return json({ code: "not_configured" }, 503, headers);
+  if (!env.GROQ_API_KEY) return json({ code: "not_configured" }, 503, headers);
   if (await isRateLimited(request, env)) {
     return json({ code: "rate_limited" }, 429, { ...headers, "Retry-After": "60" });
   }
@@ -126,21 +127,18 @@ async function handleCoach(request, env, url) {
       ];
     }
 
-    // Deliberately fixed to OpenRouter's free model router; no paid-model fallback.
     const payload = {
-      model: "openrouter/free",
+      model: "qwen/qwen3.8-27b",
       messages,
-      max_tokens: body.json ? 3500 : 1400,
+      max_completion_tokens: body.json ? 3500 : 1400,
       temperature: 0.55,
     };
 
-    const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${env.OPENROUTER_API_KEY}`,
-        "HTTP-Referer": url.origin,
-        "X-Title": "BODIQ Fitness Coach",
+        "Authorization": `Bearer ${env.GROQ_API_KEY}`,
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(65000),
@@ -179,7 +177,7 @@ export default {
       return handleCoach(request, env, url);
     }
     if (url.pathname === "/api/health") {
-      return json({ ok: true, service: "BODIQ Cloudflare Worker", configured: Boolean(env.OPENROUTER_API_KEY) });
+      return json({ ok: true, service: "BODIQ Cloudflare Worker", configured: Boolean(env.GROQ_API_KEY) });
     }
     return env.ASSETS.fetch(request);
   },
