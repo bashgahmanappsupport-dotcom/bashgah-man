@@ -1,1 +1,0 @@
-# bashgah-man
