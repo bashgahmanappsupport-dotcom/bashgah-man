@@ -90,12 +90,51 @@ function imageContent(dataUrl) {
   };
 }
 
+async function callGroq(env, messages, jsonMode = false) {
+  const payload = {
+    model: "qwen/qwen3.8-27b",
+    messages,
+    max_completion_tokens: jsonMode ? 3500 : 1400,
+    temperature: 0.55,
+  };
+
+  const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${env.GROQ_API_KEY}`,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(65000),
+  });
+
+  const data = await upstream.json().catch(() => ({}));
+
+  if (!upstream.ok) {
+    const status = upstream.status === 429 ? 429 : upstream.status === 413 ? 413 : 503;
+    const code = status === 429 ? "rate_limited" : status === 413 ? "too_large" : "provider_error";
+    throw Object.assign(new Error(code), { status });
+  }
+
+  const content = data.choices?.[0]?.message?.content;
+  const answer = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.filter((part) => part?.type === "text").map((part) => part.text || "").join("\n")
+      : "";
+
+  if (!answer.trim()) throw Object.assign(new Error("provider_error"), { status: 502 });
+  return answer.trim();
+}
+
 async function handleCoach(request, env, url) {
   const headers = corsHeaders(request);
+
   if (!originAllowed(request, url)) return json({ code: "unauthorized" }, 403);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return json({ code: "method_not_allowed" }, 405, headers);
   if (!env.GROQ_API_KEY) return json({ code: "not_configured" }, 503, headers);
+
   if (await isRateLimited(request, env)) {
     return json({ code: "rate_limited" }, 429, { ...headers, "Retry-After": "60" });
   }
@@ -118,54 +157,78 @@ async function handleCoach(request, env, url) {
 
     const messages = normalizeInput(body.input);
     const images = Array.isArray(body.images) ? body.images : [];
-    if (images.length > MAX_IMAGES) return json({ code: "too_large" }, 413, headers);
-    if (images.length) {
-      const last = messages.length - 1;
-      messages[last].content = [
+
+    if (images.length > 4) {
+      return json({ code: "too_large", message: "Maximum four images are supported." }, 413, headers);
+    }
+
+    const convertedImages = images.map(imageContent);
+    let answer;
+
+    if (convertedImages.length <= MAX_IMAGES) {
+      if (convertedImages.length) {
+        const last = messages.length - 1;
+        messages[last].content = [
+          { type: "text", text: messages[last].content },
+          ...convertedImages,
+        ];
+      }
+      answer = await callGroq(env, messages, !!body.json);
+    } else {
+      // First request: analyze the first three images.
+      const firstMessages = messages.map(m => ({ ...m }));
+      const last = firstMessages.length - 1;
+      firstMessages[last].content = [
         { type: "text", text: messages[last].content },
-        ...images.map(imageContent),
+        ...convertedImages.slice(0, 3),
       ];
+
+      const firstResult = await callGroq(env, firstMessages, !!body.json);
+
+      // Second request: analyze the fourth image separately.
+      const secondMessages = messages.map(m => ({ ...m }));
+      const secondLast = secondMessages.length - 1;
+      secondMessages[secondLast].content = [
+        {
+          type: "text",
+          text: "این تصویر چهارم از همان مجموعه تصاویر است. آن را با توجه به دستور اصلی تحلیل کن و فقط یافته‌های مربوط به همین تصویر را گزارش بده.\n\nدستور اصلی:\n" + messages[messages.length - 1].content,
+        },
+        convertedImages[3],
+      ];
+
+      const secondResult = await callGroq(env, secondMessages, !!body.json);
+
+      // Third request: combine the two analyses without images.
+      const mergeMessages = [
+        {
+          role: "user",
+          content:
+            "دو تحلیل زیر مربوط به یک مجموعه چهارعکسی هستند. آن‌ها را با هم ترکیب کن، تناقض‌ها را با احتیاط حل کن و پاسخ نهایی را دقیقاً مطابق دستور اصلی و قالب خروجی درخواستی تولید کن.\n\n" +
+            "دستور اصلی:\n" + messages[messages.length - 1].content +
+            "\n\nتحلیل سه عکس اول:\n" + firstResult +
+            "\n\nتحلیل عکس چهارم:\n" + secondResult,
+        },
+      ];
+
+      answer = await callGroq(env, mergeMessages, !!body.json);
     }
 
-    const payload = {
-      model: "qwen/qwen3.8-27b",
-      messages,
-      max_completion_tokens: body.json ? 3500 : 1400,
-      temperature: 0.55,
-    };
+    return json({ text: answer }, 200, headers);
 
-    const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(65000),
-    });
-
-    const data = await upstream.json().catch(() => ({}));
-    if (!upstream.ok) {
-      const status = upstream.status === 429 ? 429 : upstream.status === 413 ? 413 : 503;
-      const code = status === 429 ? "rate_limited" : status === 413 ? "too_large" : "provider_error";
-      return json({ code }, status, headers);
-    }
-
-    const content = data.choices?.[0]?.message?.content;
-    const answer = typeof content === "string"
-      ? content
-      : Array.isArray(content)
-        ? content.filter((part) => part?.type === "text").map((part) => part.text || "").join("\n")
-        : "";
-    if (!answer.trim()) return json({ code: "provider_error" }, 502, headers);
-    return json({ text: answer.trim() }, 200, headers);
   } catch (error) {
     const code = error.message === "image_too_large"
       ? "too_large"
       : ["invalid_input", "invalid_image"].includes(error.message)
         ? "invalid_request"
-        : "provider_error";
-    const status = code === "too_large" ? 413 : code === "invalid_request" ? 400 : 502;
+        : error.message === "rate_limited"
+          ? "rate_limited"
+          : "provider_error";
+
+    const status = code === "too_large" ? 413
+      : code === "invalid_request" ? 400
+      : code === "rate_limited" ? 429
+      : error.status || 502;
+
     return json({ code }, status, headers);
   }
 }
@@ -173,12 +236,19 @@ async function handleCoach(request, env, url) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
     if (url.pathname === "/.netlify/functions/coach" || url.pathname === "/api/coach") {
       return handleCoach(request, env, url);
     }
+
     if (url.pathname === "/api/health") {
-      return json({ ok: true, service: "BODIQ Cloudflare Worker", configured: Boolean(env.GROQ_API_KEY) });
+      return json({
+        ok: true,
+        service: "BODIQ Cloudflare Worker",
+        configured: Boolean(env.GROQ_API_KEY),
+      });
     }
+
     return env.ASSETS.fetch(request);
   },
 };
