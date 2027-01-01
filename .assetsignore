@@ -1,1 +1,5 @@
-
+.git
+.assetsignore
+src
+wrangler.jsonc
+README_FA.md
