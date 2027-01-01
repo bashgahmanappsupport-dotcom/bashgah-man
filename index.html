@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101820">
 <title>BODIQ | هوش بدن</title>
@@ -3708,9 +3708,13 @@ async function runCoach(venue){if(!needData()||aiCtl||coaching)return;const imgs
  ask(`${fa(imgs.length,0)} تصویر (${[...new Set(imgs.map(x=>x.kind))].join('، ')}) برای تحلیل به سرویس هوش مصنوعی فرستاده شود؟`,()=>setTimeout(run))}
 const fullOnly0=imgs=>fullAnalysis(imgs);
 /* در قطعی ارتباط، پاسخ آماده‌ی آفلاین نباید به جای تحلیل کامل ذخیره شود (هسته هوش مصنوعی دست نمی‌خورد) */
-const offlineAnswer0=offlineCoachAnswer;offlineCoachAnswer=(p,o)=>{const t=coaching?'':offlineAnswer0(p,o);
+const offlineAnswer0=offlineCoachAnswer;/* علت قطعی اتصال ثبت می‌شود تا زیر هشدار دیده شود */
+let aiFail='';const fetch0=window.fetch.bind(window);
+window.fetch=async(u,o)=>{if(u!==AI_ENDPOINT)return fetch0(u,o);
+ try{const r=await fetch0(u,o);aiFail=r.ok?'':`HTTP ${r.status} ${String((await r.clone().json().catch(()=>({}))).message||'').slice(0,40)}`;return r}catch(e){aiFail=String(e?.message||e).slice(0,60);throw e}};
+offlineCoachAnswer=(p,o)=>{const t=coaching?'':offlineAnswer0(p,o);
  /* کاربر باید بداند این پاسخ هوش مصنوعی نیست */
- return t?T('⚠️ اتصال به هوش مصنوعی برقرار نشد؛ متن زیر پاسخ آماده‌ی آفلاین است، نه تحلیل هوشمند.','⚠️ Could not reach the AI; the text below is a built-in offline answer, not an AI analysis.')+'\n\n'+t:t};
+ return t?T('⚠️ اتصال به هوش مصنوعی برقرار نشد؛ متن زیر پاسخ آماده‌ی آفلاین است، نه تحلیل هوشمند.','⚠️ Could not reach the AI; the text below is a built-in offline answer, not an AI analysis.')+'\n'+T('کد خطا: ','Error code: ')+(location.protocol==='file:'?'file':aiFail||'-')+' • '+location.host+'\n\n'+t:t};
 function askVenue(){if(!needData()||aiCtl)return;
  if(!S.corr?.reviewed){modal(`<div class="stack"><h2>اول بخش‌ها را تکمیل کن</h2><p>پیش از مربی ورزشی هوشمند، «مربی حرکات اصلاحی» را تکمیل کن تا برنامه‌ها ایمن باشند.</p><button class="btn pri" data-a="go" data-t="rehab">رفتن به مربی حرکات اصلاحی</button><button class="btn" data-a="close">بعداً</button></div>`);return}
  modal(`<div class="stack"><h2>کجا تمرین می‌کنی؟</h2><p class="sm muted">برنامه تمرینی را بر اساس انتخابت می‌نویسم.</p><div class="row"><button class="btn pri grow" data-a="venue" data-v="gym">🏋️ باشگاه</button><button class="btn pri grow" data-a="venue" data-v="home">🏠 خانه</button></div><button class="btn" data-a="close">انصراف</button></div>`)}
