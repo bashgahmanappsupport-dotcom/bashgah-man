@@ -56,7 +56,7 @@ async function groq(env, models, messages, json, inputTokens, wanted) {
       const text = String(data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
       if (res.ok && text) return { text };
       console.log('groq', model, res.status, data?.error?.code || '', String(data?.error?.message || '').slice(0, 200));
-      if (res.status === 401 || res.status === 403) return { code: 'not_configured', status: 503 };
+      if (res.status === 401) return { code: 'not_configured', status: 503 };
       if (res.status === 429) { soonest = Math.min(soonest, Number(res.headers.get('retry-after')) || 20); last = { code: 'rate_limited', status: 429 }; }
       else if (res.status === 413) last = { code: 'too_large', status: 413 };
       else last = { code: 'provider_error', status: 502 };
@@ -104,6 +104,28 @@ export async function ask(env, body) {
   return groq(env, textModels, withSystem(turns), json, tokens(), wanted);
 }
 
+/* آزمایش واقعی: آدرس /api/health?test=1 یک درخواست کوچک به هر مدل می‌فرستد و متن خطا را نشان می‌دهد */
+async function selfTest(env) {
+  const clean = s => String(s || '').replace(/org_\w+|gsk_\w+|proj\w*_\w+/g, '***').slice(0, 300);
+  const out = { test: true, models: {} };
+  for (const model of [...new Set([...TEXT_MODELS, ...VISION_MODELS])]) {
+    try {
+      const res = await fetch(API + '/chat/completions', {
+        method: 'POST', signal: AbortSignal.timeout(30000), headers: { Authorization: 'Bearer ' + keyOf(env), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: 'سلام. فقط بنویس: باشه' }], max_completion_tokens: 700, ...params(model, false) })
+      });
+      const data = await res.json().catch(() => ({}));
+      out.models[model] = res.ok ? { status: res.status, answer: clean(data?.choices?.[0]?.message?.content) } : { status: res.status, error: clean(data?.error?.message) };
+    } catch (e) { out.models[model] = { error: clean(e) }; }
+  }
+  /* همان مسیری که «از مربی بپرس» استفاده می‌کند */
+  try {
+    const r = await ask(env, { input: [{ role: 'user', content: 'برای تقویت پا چه کنم؟ کوتاه بگو.' }] });
+    out.coach = r.text ? { ok: true, answer: r.text.slice(0, 200) } : { ok: false, code: r.code, status: r.status };
+  } catch (e) { out.coach = { ok: false, error: clean(e) }; }
+  return reply(out);
+}
+
 async function health(env) {
   const out = { ok: false, server: 'BODIQ coach', keySet: !!keyOf(env) };
   if (!out.keySet) return reply({ ...out, problem: 'کلید GROQ_API_KEY در تنظیمات Worker ثبت نشده است.' });
@@ -122,7 +144,7 @@ async function health(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/health') return (await limited(request, env)) ? fail('rate_limited', 429) : health(env);
+    if (url.pathname === '/api/health') return (await limited(request, env)) ? fail('rate_limited', 429) : url.searchParams.has('test') && keyOf(env) ? selfTest(env) : health(env);
     if (!PATHS.includes(url.pathname)) return env.ASSETS.fetch(request);
     if (request.method !== 'POST') return fail('provider_error', 405);
     /* فقط خود سایت اجازه‌ی مصرف سهمیه را دارد */
