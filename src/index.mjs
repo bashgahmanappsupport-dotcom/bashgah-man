@@ -1,254 +1,140 @@
+/* BODIQ Cloudflare Worker — سرور هوش مصنوعی (Groq)
+   کلید فقط به‌صورت Secret با نام GROQ_API_KEY در Cloudflare ذخیره می‌شود؛ هرگز داخل کد یا GitHub نگذار.
+   آزمایش اتصال: آدرس سایت + /api/health */
+const PATHS = ['/.netlify/functions/coach', '/api/coach'];
+const PER_MINUTE = 8;        // سقف درخواست هر کاربر (IP) در دقیقه
+const hits = new Map();
+const API = 'https://api.groq.com/openai/v1';
+const TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+const VISION_MODELS = ['qwen/qwen3.8-27b'];
 
-const WINDOW_MS = 60 * 1000;
-const MAX_REQUESTS = 8;
-const MAX_BODY_BYTES = 10 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_IMAGES = 3;
-const localHits = new Map();
+async function limited(request, env) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (env.RATE_LIMITER) { try { return !(await env.RATE_LIMITER.limit({ key: ip })).success; } catch (e) {} }
+  const now = Date.now(), h = hits.get(ip);
+  if (!h || now - h.start >= 60000) { hits.set(ip, { start: now, count: 1 }); return false; }
+  return ++h.count > PER_MINUTE;
+}
+const TPM = 7800;          // سقف توکن در دقیقه در پلن رایگان (۸۰۰۰) با کمی حاشیه
+const MAX_WAIT = 65;       // حداکثر ثانیه انتظار برای باز شدن سهمیه
 
-const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
-  status,
-  headers: {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    ...headers,
-  },
-});
+const keyOf = env => String(env.GROQ_API_KEY || env.GROQ_TOKEN || env.GROQ_KEY || '').trim();
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+const fail = (code, status, message = code) => reply({ code, message }, status);
+const sleep = s => new Promise(r => setTimeout(r, s * 1000));
+export const estimate = s => { let a = 0, n = 0; for (const c of String(s)) c.charCodeAt(0) < 128 ? a++ : n++; return Math.ceil(a / 3.6 + n / 2.2); };
 
-function originAllowed(request, url) {
-  const origin = request.headers.get("Origin");
-  if (!origin) return true;
+/* اگر متن از سقف پلن بزرگ‌تر بود، فقط داده‌های داخل <data> کوتاه می‌شود؛ دستورها و فهرست‌ها سالم می‌مانند */
+export function fit(text, limit) {
+  let t = String(text);
+  for (let i = 0; i < 12 && estimate(t) > limit; i++) {
+    const a = t.indexOf('<data>'), b = t.lastIndexOf('</data>');
+    if (a >= 0 && b > a + 800) { const d = t.slice(a + 6, b); t = t.slice(0, a + 6) + d.slice(0, Math.floor(d.length * 0.75)) + '…\n' + t.slice(b); }
+    else t = t.slice(0, Math.floor(t.length * 0.4)) + '\n…\n' + t.slice(-Math.floor(t.length * 0.45));
+  }
+  return t;
+}
+
+function params(model, json) {
+  if (model.startsWith('openai/gpt-oss')) return { reasoning_effort: 'low', include_reasoning: false };
+  if (model.startsWith('qwen/')) return { reasoning_effort: 'none', ...(json ? { reasoning_format: 'hidden' } : {}) };
+  return {};
+}
+
+async function groq(env, models, messages, json, inputTokens, wanted) {
+  let last = { code: 'provider_error', status: 502 }, waited = 0;
+  for (let round = 0; round < 3; round++) {
+    let soonest = Infinity;
+    for (const model of models) {
+      const max = Math.max(700, Math.min(wanted, TPM - inputTokens));
+      const res = await fetch(API + '/chat/completions', {
+        signal: AbortSignal.timeout(65000),
+        method: 'POST', headers: { Authorization: 'Bearer ' + keyOf(env), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages, temperature: 0.4, max_completion_tokens: max, ...(json ? { response_format: { type: 'json_object' } } : {}), ...params(model, json) })
+      });
+      const data = await res.json().catch(() => ({}));
+      const text = String(data?.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+      if (res.ok && text) return { text };
+      console.log('groq', model, res.status, data?.error?.code || '', String(data?.error?.message || '').slice(0, 200));
+      if (res.status === 401 || res.status === 403) return { code: 'not_configured', status: 503 };
+      if (res.status === 429) { soonest = Math.min(soonest, Number(res.headers.get('retry-after')) || 20); last = { code: 'rate_limited', status: 429 }; }
+      else if (res.status === 413) last = { code: 'too_large', status: 413 };
+      else last = { code: 'provider_error', status: 502 };
+    }
+    if (soonest === Infinity || waited + soonest > MAX_WAIT) break;
+    await sleep(soonest + 1); waited += soonest + 1;
+  }
+  return last;
+}
+
+const splitList = (v, d) => v ? [String(v).trim(), ...d] : d;
+
+export async function ask(env, body) {
+  const json = !!body.json;
+  const textModels = splitList(env.GROQ_TEXT_MODEL, TEXT_MODELS), visionModels = splitList(env.GROQ_VISION_MODEL, VISION_MODELS);
+  /* input یا یک متن است یا گفت‌وگوی چندپیامی */
+  const turns = Array.isArray(body.input)
+    ? body.input.slice(-10).map(m => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', content: String(m?.content || '') }))
+    : [{ role: 'user', content: String(body.input || '') }];
+  if (!turns.some(m => m.content.trim())) return { code: 'provider_error', status: 400 };
+  const images = (Array.isArray(body.images) ? body.images : []).filter(x => /^data:image\/(jpeg|png|webp|gif);base64,/.test(x)).slice(0, 8);
+  if (images.some(x => x.length > 5_500_000)) return { code: 'too_large', status: 413 };
+  const wanted = json ? 4096 : 2500;
+  const share = Math.floor(5600 / turns.length);
+  turns.forEach(m => m.content = fit(m.content, turns.length > 1 ? Math.max(share, 600) : 5600));
+  const tokens = () => turns.reduce((s, m) => s + estimate(m.content) + 8, 60);
+  const withSystem = list => [{ role: 'system', content: json ? 'Reply with one valid JSON object only.' : 'Answer directly, without showing your reasoning.' }, ...list];
+  if (!images.length) return groq(env, textModels, withSystem(turns), json, tokens(), wanted);
+
+  const withImages = (text, imgs) => [{ role: 'user', content: [{ type: 'text', text }, ...imgs.map(u => ({ type: 'image_url', image_url: { url: u } }))] }];
+  const prompt = turns.at(-1).content;
+  if (images.length <= 2 && tokens() + images.length * 2048 + 900 <= TPM)
+    return groq(env, visionModels, [...withSystem([]), ...withImages(prompt, images)], json, tokens() + images.length * 2048, wanted);
+
+  /* مدل بینایی حداکثر ۳ تصویر و سهمیه محدود دارد: تصاویر دوتا دوتا دیده می‌شوند و نتیجه در پایان جمع‌بندی می‌شود */
+  const notes = [];
+  for (let i = 0; i < images.length; i += 2) {
+    const pair = images.slice(i, i + 2);
+    const ask1 = `این ${pair.length} تصویر، شماره‌های ${i + 1} تا ${i + pair.length} از ${images.length} تصویر کاربر است. برای کار زیر، هر چه در تصویرها دیده می‌شود را دقیق و کوتاه بنویس (عددهای برگه، وضعیت بدن، تقارن). هرچه معلوم نیست را بگو و حدس نزن.\nکار: ${fit(prompt, 700)}`;
+    const r = await groq(env, visionModels, withImages(ask1, pair), false, estimate(ask1) + pair.length * 2048, 900);
+    if (!r.text) return r;
+    notes.push(`تصویر ${i + 1} تا ${i + pair.length}: ${r.text.slice(0, 1500)}`);
+  }
+  turns[turns.length - 1].content = `${prompt}\n\n[مشاهده‌ی تصاویر پیوست، به ترتیب؛ تو تصاویر را از طریق این متن می‌بینی]\n${notes.join('\n')}`;
+  return groq(env, textModels, withSystem(turns), json, tokens(), wanted);
+}
+
+async function health(env) {
+  const out = { ok: false, server: 'BODIQ coach', keySet: !!keyOf(env) };
+  if (!out.keySet) return reply({ ...out, problem: 'کلید GROQ_API_KEY در تنظیمات Worker ثبت نشده است.' });
   try {
-    return new URL(origin).origin === url.origin;
-  } catch {
-    return false;
-  }
-}
-
-function corsHeaders(request) {
-  const origin = request.headers.get("Origin");
-  const headers = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Max-Age": "600",
-    "Vary": "Origin",
-  };
-  if (origin) headers["Access-Control-Allow-Origin"] = origin;
-  return headers;
-}
-
-function localThrottle(key) {
-  const now = Date.now();
-  const entry = localHits.get(key);
-  if (!entry || now - entry.start >= WINDOW_MS) {
-    localHits.set(key, { start: now, count: 1 });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > MAX_REQUESTS;
-}
-
-async function isRateLimited(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  if (env.RATE_LIMITER) {
-    try {
-      const result = await env.RATE_LIMITER.limit({ key: ip });
-      return !result.success;
-    } catch {
-      // Local fallback
-    }
-  }
-  return localThrottle(ip);
-}
-
-function normalizeInput(input) {
-  if (typeof input === "string") {
-    return [{ role: "user", content: input.slice(0, 80000) }];
-  }
-  if (!Array.isArray(input) || input.length === 0 || input.length > 12) {
-    throw new Error("invalid_input");
-  }
-  const messages = input.map((message) => {
-    if (!message || !["user", "assistant"].includes(message.role) || typeof message.content !== "string") {
-      throw new Error("invalid_input");
-    }
-    return { role: message.role, content: message.content.slice(0, 80000) };
-  });
-  if (messages[0].role !== "user") throw new Error("invalid_input");
-  return messages;
-}
-
-function imageContent(dataUrl) {
-  if (typeof dataUrl !== "string") throw new Error("invalid_image");
-  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) throw new Error("invalid_image");
-  const byteLength = Math.floor(match[2].length * 3 / 4);
-  if (byteLength > MAX_IMAGE_BYTES) throw new Error("image_too_large");
-  return {
-    type: "image_url",
-    image_url: { url: `data:${match[1]};base64,${match[2]}` },
-  };
-}
-
-async function callGroq(env, messages, jsonMode = false) {
-  const payload = {
-    model: "qwen/qwen3.8-27b",
-    messages,
-    max_completion_tokens: jsonMode ? 3500 : 1400,
-    temperature: 0.55,
-  };
-
-  const upstream = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${env.GROQ_API_KEY}`,
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(65000),
-  });
-
-  const data = await upstream.json().catch(() => ({}));
-
-  if (!upstream.ok) {
-    const status = upstream.status === 429 ? 429 : upstream.status === 413 ? 413 : 503;
-    const code = status === 429 ? "rate_limited" : status === 413 ? "too_large" : "provider_error";
-    throw Object.assign(new Error(code), { status });
-  }
-
-  const content = data.choices?.[0]?.message?.content;
-  const answer = typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.filter((part) => part?.type === "text").map((part) => part.text || "").join("\n")
-      : "";
-
-  if (!answer.trim()) throw Object.assign(new Error("provider_error"), { status: 502 });
-  return answer.trim();
-}
-
-async function handleCoach(request, env, url) {
-  const headers = corsHeaders(request);
-
-  if (!originAllowed(request, url)) return json({ code: "unauthorized" }, 403);
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-  if (request.method !== "POST") return json({ code: "method_not_allowed" }, 405, headers);
-  if (!env.GROQ_API_KEY) return json({ code: "not_configured" }, 503, headers);
-
-  if (await isRateLimited(request, env)) {
-    return json({ code: "rate_limited" }, 429, { ...headers, "Retry-After": "60" });
-  }
-
-  try {
-    const contentLength = Number(request.headers.get("Content-Length") || 0);
-    if (contentLength > MAX_BODY_BYTES) return json({ code: "too_large" }, 413, headers);
-
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
-      return json({ code: "too_large" }, 413, headers);
-    }
-
-    let body;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return json({ code: "invalid_request" }, 400, headers);
-    }
-
-    const messages = normalizeInput(body.input);
-    const images = Array.isArray(body.images) ? body.images : [];
-
-    if (images.length > 4) {
-      return json({ code: "too_large", message: "Maximum four images are supported." }, 413, headers);
-    }
-
-    const convertedImages = images.map(imageContent);
-    let answer;
-
-    if (convertedImages.length <= MAX_IMAGES) {
-      if (convertedImages.length) {
-        const last = messages.length - 1;
-        messages[last].content = [
-          { type: "text", text: messages[last].content },
-          ...convertedImages,
-        ];
-      }
-      answer = await callGroq(env, messages, !!body.json);
-    } else {
-      // First request: analyze the first three images.
-      const firstMessages = messages.map(m => ({ ...m }));
-      const last = firstMessages.length - 1;
-      firstMessages[last].content = [
-        { type: "text", text: messages[last].content },
-        ...convertedImages.slice(0, 3),
-      ];
-
-      const firstResult = await callGroq(env, firstMessages, !!body.json);
-
-      // Second request: analyze the fourth image separately.
-      const secondMessages = messages.map(m => ({ ...m }));
-      const secondLast = secondMessages.length - 1;
-      secondMessages[secondLast].content = [
-        {
-          type: "text",
-          text: "این تصویر چهارم از همان مجموعه تصاویر است. آن را با توجه به دستور اصلی تحلیل کن و فقط یافته‌های مربوط به همین تصویر را گزارش بده.\n\nدستور اصلی:\n" + messages[messages.length - 1].content,
-        },
-        convertedImages[3],
-      ];
-
-      const secondResult = await callGroq(env, secondMessages, !!body.json);
-
-      // Third request: combine the two analyses without images.
-      const mergeMessages = [
-        {
-          role: "user",
-          content:
-            "دو تحلیل زیر مربوط به یک مجموعه چهارعکسی هستند. آن‌ها را با هم ترکیب کن، تناقض‌ها را با احتیاط حل کن و پاسخ نهایی را دقیقاً مطابق دستور اصلی و قالب خروجی درخواستی تولید کن.\n\n" +
-            "دستور اصلی:\n" + messages[messages.length - 1].content +
-            "\n\nتحلیل سه عکس اول:\n" + firstResult +
-            "\n\nتحلیل عکس چهارم:\n" + secondResult,
-        },
-      ];
-
-      answer = await callGroq(env, mergeMessages, !!body.json);
-    }
-
-    return json({ text: answer }, 200, headers);
-
-  } catch (error) {
-    const code = error.message === "image_too_large"
-      ? "too_large"
-      : ["invalid_input", "invalid_image"].includes(error.message)
-        ? "invalid_request"
-        : error.message === "rate_limited"
-          ? "rate_limited"
-          : "provider_error";
-
-    const status = code === "too_large" ? 413
-      : code === "invalid_request" ? 400
-      : code === "rate_limited" ? 429
-      : error.status || 502;
-
-    return json({ code }, status, headers);
-  }
+    const res = await fetch(API + '/models', { headers: { Authorization: 'Bearer ' + keyOf(env) } });
+    out.groqStatus = res.status;
+    if (!res.ok) return reply({ ...out, problem: res.status === 401 ? 'کلید Groq نادرست یا باطل شده است.' : 'Groq پاسخ نداد.' });
+    const ids = ((await res.json()).data || []).map(m => m.id);
+    out.textModels = Object.fromEntries(TEXT_MODELS.map(m => [m, ids.includes(m)]));
+    out.visionModels = Object.fromEntries(VISION_MODELS.map(m => [m, ids.includes(m)]));
+    out.ok = TEXT_MODELS.some(m => ids.includes(m)) && VISION_MODELS.some(m => ids.includes(m));
+    return reply(out);
+  } catch (e) { return reply({ ...out, problem: 'ارتباط با Groq برقرار نشد.' }); }
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
-    if (url.pathname === "/.netlify/functions/coach" || url.pathname === "/api/coach") {
-      return handleCoach(request, env, url);
-    }
-
-    if (url.pathname === "/api/health") {
-      return json({
-        ok: true,
-        service: "BODIQ Cloudflare Worker",
-        configured: Boolean(env.GROQ_API_KEY),
-      });
-    }
-
-    return env.ASSETS.fetch(request);
-  },
+    if (url.pathname === '/api/health') return (await limited(request, env)) ? fail('rate_limited', 429) : health(env);
+    if (!PATHS.includes(url.pathname)) return env.ASSETS.fetch(request);
+    if (request.method !== 'POST') return fail('provider_error', 405);
+    /* فقط خود سایت اجازه‌ی مصرف سهمیه را دارد */
+    let from = ''; try { from = new URL(request.headers.get('Origin')).host; } catch (e) {}
+    if (from !== url.host) return fail('provider_error', 403, 'forbidden');
+    if (!keyOf(env)) return fail('not_configured', 503);
+    if (await limited(request, env)) return fail('rate_limited', 429);
+    if (Number(request.headers.get('content-length') || 0) > 14_000_000) return fail('too_large', 413);
+    let body; try { body = await request.json(); } catch (e) { return fail('provider_error', 400); }
+    try {
+      const r = await ask(env, body || {});
+      return r.text ? reply({ text: r.text }) : fail(r.code, r.status);
+    } catch (e) { console.log('coach', String(e)); return fail('provider_error', 502); }
+  }
 };
