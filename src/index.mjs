@@ -148,8 +148,10 @@ export default {
     if (!PATHS.includes(url.pathname)) return env.ASSETS.fetch(request);
     if (request.method !== 'POST') return fail('provider_error', 405);
     /* فقط خود سایت اجازه‌ی مصرف سهمیه را دارد */
+    /* برنامه سیاست no-referrer دارد، پس مرورگر در درخواست خود سایت Origin را null می‌فرستد؛
+       سرآیند Sec-Fetch-Site را خود مرورگر می‌گذارد و سایت دیگر نمی‌تواند جعلش کند */
     let from = ''; try { from = new URL(request.headers.get('Origin')).host; } catch (e) {}
-    if (from !== url.host) return fail('provider_error', 403, 'forbidden');
+    if (request.headers.get('Sec-Fetch-Site') !== 'same-origin' && from !== url.host) return fail('provider_error', 403, 'forbidden');
     if (!keyOf(env)) return fail('not_configured', 503);
     if (await limited(request, env)) return fail('rate_limited', 429);
     if (Number(request.headers.get('content-length') || 0) > 14_000_000) return fail('too_large', 413);
